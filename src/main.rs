@@ -24,6 +24,7 @@ mod client;
 mod commands;
 mod config;
 mod error;
+mod export;
 mod models;
 mod output;
 mod task_poller;

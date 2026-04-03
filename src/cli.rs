@@ -204,6 +204,25 @@ pub enum NoteCommands {
         #[arg(short, long)]
         wait: bool,
     },
+
+    /// 导出笔记为 PDF 或 PNG（根据文件后缀自动选择）
+    #[command(alias = "pdf")]
+    Export {
+        /// 笔记 ID
+        id: String,
+
+        /// 输出文件路径（支持 .pdf / .png，默认: note_<id>.pdf）
+        #[arg(short = 'O', long = "out")]
+        out: Option<String>,
+
+        /// 模板名称（默认: default，可用: default, minimal 等）
+        #[arg(short = 't', long, default_value = "default")]
+        template: String,
+    },
+
+    /// 列出可用导出模板
+    #[command(alias = "tpl")]
+    Templates,
 }
 
 /// 知识库子命令

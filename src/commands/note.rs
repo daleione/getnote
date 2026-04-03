@@ -8,6 +8,7 @@ use crate::cli::{NoteCommands, OutputFormat};
 use crate::client::GetNoteApi;
 use crate::client::oss::detect_mime_type;
 use crate::error::GetNoteError;
+use crate::export;
 use crate::models::*;
 use crate::output::*;
 use crate::task_poller::TaskPoller;
@@ -51,6 +52,10 @@ pub async fn execute(
         } => update_note(client, &id, title, content, tags, format).await,
         NoteCommands::Delete { id, yes } => delete_note(client, &id, yes).await,
         NoteCommands::Task { task_id, wait } => check_task(client, &task_id, wait, format).await,
+        NoteCommands::Export { id, out, template } => {
+            export_note(client, &id, out, &template).await
+        }
+        NoteCommands::Templates => list_templates(),
     }
 }
 
@@ -382,5 +387,47 @@ async fn check_task(
     let progress = client.get_task_progress(task_id).await?;
     let output = TaskOutput::from_progress(&progress);
     print_output(&output, format);
+    Ok(())
+}
+
+/// 导出笔记为 PDF 或 PNG
+async fn export_note(
+    client: &dyn GetNoteApi,
+    id: &str,
+    output: Option<String>,
+    template: &str,
+) -> Result<()> {
+    let note = client.get_note_detail(id).await?;
+    let output_path = output.unwrap_or_else(|| format!("note_{}.pdf", id));
+
+    let is_png = output_path.ends_with(".png");
+    let format_name = if is_png { "PNG" } else { "PDF" };
+
+    print_success(&format!(
+        "正在导出笔记 {} 为 {}（模板: {}）...",
+        id, format_name, template
+    ));
+
+    if is_png {
+        export::export_note_to_png(&note, &output_path, template)?;
+    } else {
+        export::export_note_to_pdf(&note, &output_path, template)?;
+    }
+
+    print_success(&format!("{} 已导出: {}", format_name, output_path));
+    Ok(())
+}
+
+/// 列出可用模板
+fn list_templates() -> Result<()> {
+    let templates = export::list_templates()?;
+    print_success("可用模板:");
+    for name in &templates {
+        println!("  - {}", name);
+    }
+    if let Ok(dir) = export::templates_dir_path() {
+        println!("\n模板目录: {}", dir.display());
+        println!("提示: 将 .typ 文件放入该目录即可添加自定义模板");
+    }
     Ok(())
 }

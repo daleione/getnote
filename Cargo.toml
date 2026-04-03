@@ -51,6 +51,19 @@ async-trait = "0.1"
 # 标准输入检测
 atty = "0.2"
 
+# Typst PDF 导出
+typst = "0.13"
+typst-pdf = "0.13"
+typst-kit = "0.13.1"
+comemo = "0.4"
+time = "0.3"
+ttf-parser = "0.25"
+ureq = "2.9"
+tar = "0.4"
+zune-inflate = { version = "0.2", default-features = false, features = ["gzip", "std"] }
+typst-render = "0.13"
+png = "0.17"
+
 [profile.release]
 lto = true
 codegen-units = 1
