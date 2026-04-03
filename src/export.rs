@@ -534,8 +534,25 @@ fn resolve_template(template: &str) -> Result<(PathBuf, String)> {
     ))
 }
 
+/// 导出上下文：携带图片等资源路径
+pub struct ExportContext {
+    /// 图片本地路径列表（已下载到临时目录）
+    pub image_paths: Vec<PathBuf>,
+    /// 资源根目录（图片所在的临时目录）
+    pub resource_dir: Option<PathBuf>,
+}
+
+impl Default for ExportContext {
+    fn default() -> Self {
+        Self {
+            image_paths: Vec::new(),
+            resource_dir: None,
+        }
+    }
+}
+
 /// 根据笔记生成 Typst 文档源码（使用模板）
-fn note_to_typst(note: &Note, template_content: &str) -> String {
+fn note_to_typst(note: &Note, template_content: &str, ctx: &ExportContext) -> String {
     let title = note.title.as_deref().unwrap_or("未命名笔记");
     let date_str = note.created_at.as_deref().unwrap_or("");
     let note_type = note.note_type.to_string();
@@ -548,7 +565,19 @@ fn note_to_typst(note: &Note, template_content: &str) -> String {
             .iter()
             .map(|t| format!("\"{}\"", t.name.replace('"', "\\\"")))
             .collect();
-        format!("({})", items.join(", "))
+        format!("({},)", items.join(", "))
+    };
+
+    // 图片路径数组（注意尾部逗号，确保单元素也是数组）
+    let images_array = if ctx.image_paths.is_empty() {
+        "()".to_string()
+    } else {
+        let items: Vec<String> = ctx
+            .image_paths
+            .iter()
+            .map(|p| format!("\"{}\"", p.file_name().unwrap_or_default().to_string_lossy()))
+            .collect();
+        format!("({},)", items.join(", "))
     };
 
     let mut body = match &note.content {
@@ -571,24 +600,31 @@ fn note_to_typst(note: &Note, template_content: &str) -> String {
 
     // 模板内容 + 调用模板函数
     format!(
-        "{template}\n\n#show: note.with(\n  title: \"{title}\",\n  date: \"{date}\",\n  tags: {tags},\n  note-type: \"{note_type}\",\n)\n\n{body}",
+        "{template}\n\n#show: note.with(\n  title: \"{title}\",\n  date: \"{date}\",\n  tags: {tags},\n  note-type: \"{note_type}\",\n  images: {images},\n)\n\n{body}",
         template = template_content,
         title = title.replace('"', "\\\""),
         date = date_str,
         tags = tags_array,
         note_type = note_type,
+        images = images_array,
         body = body,
     )
 }
 
 /// 编译笔记为 Typst 文档
-fn compile_note(note: &Note, template: &str) -> Result<PagedDocument> {
+fn compile_note(note: &Note, template: &str, ctx: &ExportContext) -> Result<PagedDocument> {
     let (template_dir, template_content) = resolve_template(template)?;
-    let typst_source = note_to_typst(note, &template_content);
-    let world = TypstWrapperWorld::new(
-        template_dir.to_string_lossy().to_string(),
-        typst_source,
-    );
+    let typst_source = note_to_typst(note, &template_content, ctx);
+
+    // 资源目录优先（有图片时），否则用模板目录
+    let root = ctx
+        .resource_dir
+        .as_ref()
+        .unwrap_or(&template_dir)
+        .to_string_lossy()
+        .to_string();
+
+    let world = TypstWrapperWorld::new(root, typst_source);
 
     typst::compile(&world)
         .output
@@ -602,8 +638,13 @@ fn compile_note(note: &Note, template: &str) -> Result<PagedDocument> {
 }
 
 /// 将笔记导出为 PDF
-pub fn export_note_to_pdf(note: &Note, output_path: &str, template: &str) -> Result<()> {
-    let document = compile_note(note, template)?;
+pub fn export_note_to_pdf(
+    note: &Note,
+    output_path: &str,
+    template: &str,
+    ctx: &ExportContext,
+) -> Result<()> {
+    let document = compile_note(note, template, ctx)?;
 
     let pdf = typst_pdf::pdf(&document, &PdfOptions::default())
         .map_err(|diagnostics| {
@@ -619,11 +660,16 @@ pub fn export_note_to_pdf(note: &Note, output_path: &str, template: &str) -> Res
 }
 
 /// 将笔记导出为 PNG 图片（所有页面纵向拼接）
-pub fn export_note_to_png(note: &Note, output_path: &str, template: &str) -> Result<()> {
+pub fn export_note_to_png(
+    note: &Note,
+    output_path: &str,
+    template: &str,
+    ctx: &ExportContext,
+) -> Result<()> {
     use typst::layout::Abs;
     use typst::visualize::Color;
 
-    let document = compile_note(note, template)?;
+    let document = compile_note(note, template, ctx)?;
 
     let pixmap = typst_render::render_merged(
         &document,

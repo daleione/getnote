@@ -408,14 +408,74 @@ async fn export_note(
         id, format_name, template
     ));
 
+    // 下载附件图片到临时目录
+    let ctx = download_note_images(&note).await?;
+
     if is_png {
-        export::export_note_to_png(&note, &output_path, template)?;
+        export::export_note_to_png(&note, &output_path, template, &ctx)?;
     } else {
-        export::export_note_to_pdf(&note, &output_path, template)?;
+        export::export_note_to_pdf(&note, &output_path, template, &ctx)?;
     }
 
     print_success(&format!("{} 已导出: {}", format_name, output_path));
     Ok(())
+}
+
+/// 下载笔记附件图片到临时目录，构建 ExportContext
+async fn download_note_images(note: &crate::models::Note) -> Result<export::ExportContext> {
+    let image_urls: Vec<&str> = note
+        .attachments
+        .iter()
+        .filter(|a| {
+            a.attachment_type.as_deref().unwrap_or("image") != "audio"
+        })
+        .filter_map(|a| {
+            a.original_url
+                .as_deref()
+                .or(a.url.as_deref())
+        })
+        .collect();
+
+    if image_urls.is_empty() {
+        return Ok(export::ExportContext::default());
+    }
+
+    let tmp_dir = tempfile::tempdir()?;
+    let mut image_paths = Vec::new();
+    let http = reqwest::Client::new();
+
+    for (i, url) in image_urls.iter().enumerate() {
+        let ext = url
+            .split('?')
+            .next()
+            .and_then(|p| p.rsplit('.').next())
+            .unwrap_or("jpg");
+        let filename = format!("img_{}.{}", i, ext);
+        let file_path = tmp_dir.path().join(&filename);
+
+        match http.get(*url).send().await {
+            Ok(resp) if resp.status().is_success() => {
+                let bytes = resp.bytes().await?;
+                std::fs::write(&file_path, &bytes)?;
+                image_paths.push(file_path);
+                print_success(&format!("已下载图片 {}/{}", i + 1, image_urls.len()));
+            }
+            Ok(resp) => {
+                eprintln!("警告: 图片下载失败 (HTTP {}): {}", resp.status(), url);
+            }
+            Err(e) => {
+                eprintln!("警告: 图片下载失败: {}", e);
+            }
+        }
+    }
+
+    // 保留临时目录（防止被 drop 时删除）
+    let resource_dir = tmp_dir.keep();
+
+    Ok(export::ExportContext {
+        image_paths,
+        resource_dir: Some(resource_dir),
+    })
 }
 
 /// 列出可用模板

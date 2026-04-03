@@ -16,6 +16,7 @@
   date: "",
   tags: (),
   note-type: "",
+  images: (),
   body,
 ) = {
   set page(
@@ -135,6 +136,28 @@
     ]
   ]
   v(0.8em)
+
+  // ━━━━ 图片卡片 ━━━━
+  if images.len() > 0 {
+    block(
+      width: 100%,
+      fill: white,
+      radius: 10pt,
+      inset: (x: 10pt, y: 10pt),
+      stroke: 0.5pt + rgb("e8d5c0"),
+    )[
+      #for img in images {
+        block(
+          clip: true,
+          radius: 8pt,
+          width: 100%,
+          above: 4pt,
+          below: 4pt,
+        )[#image(img, width: 100%)]
+      }
+    ]
+    v(0.6em)
+  }
 
   // ━━━━ 正文卡片（带点阵纹理） ━━━━
   block(

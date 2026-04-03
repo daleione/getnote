@@ -6,6 +6,7 @@
   date: "",
   tags: (),
   note-type: "",
+  images: (),
   body,
 ) = {
   set page(margin: (x: 3cm, y: 3cm))
@@ -30,6 +31,17 @@
   v(0.3em)
   text(size: 9pt, fill: rgb("aaaaaa"))[#date]
   v(1.5em)
+
+  // ── 图片 ──
+  if images.len() > 0 {
+    for img in images {
+      align(center)[
+        #image(img, width: 90%, height: 40%)
+      ]
+      v(0.5em)
+    }
+    v(1em)
+  }
 
   // ── 正文 ──
   body

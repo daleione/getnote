@@ -63,6 +63,7 @@ tar = "0.4"
 zune-inflate = { version = "0.2", default-features = false, features = ["gzip", "std"] }
 typst-render = "0.13"
 png = "0.17"
+tempfile = "3.14"
 
 [profile.release]
 lto = true

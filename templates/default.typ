@@ -6,6 +6,7 @@
   date: "",
   tags: (),
   note-type: "",
+  images: (),
   body,
 ) = {
   set page(margin: (x: 2.2cm, y: 2cm), footer: context {
@@ -106,6 +107,22 @@
     }
     #v(2em)
   ]
+
+  // ── 图片 ──
+  if images.len() > 0 {
+    for img in images {
+      align(center)[
+        #block(
+          clip: true,
+          radius: 6pt,
+          stroke: 0.5pt + rgb("e0e0e0"),
+          above: 0.8em,
+          below: 0.8em,
+        )[#image(img, width: 100%, height: 40%)]
+      ]
+    }
+    v(0.5em)
+  }
 
   // ── 正文 ──
   body
