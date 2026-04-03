@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use std::path::Path;
+use typst::LibraryExt;
 
 use anyhow::Result;
 use directories::ProjectDirs;
