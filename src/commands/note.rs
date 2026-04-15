@@ -481,13 +481,10 @@ async fn download_note_images(note: &crate::models::Note) -> Result<export::Expo
 /// 列出可用模板
 fn list_templates() -> Result<()> {
     let templates = export::list_templates()?;
-    print_success("可用模板:");
+    print_success("内置模板:");
     for name in &templates {
         println!("  - {}", name);
     }
-    if let Ok(dir) = export::templates_dir_path() {
-        println!("\n模板目录: {}", dir.display());
-        println!("提示: 将 .typ 文件放入该目录即可添加自定义模板");
-    }
+    println!("\n提示: 也可传入 .typ 文件路径作为自定义模板");
     Ok(())
 }

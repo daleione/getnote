@@ -27,7 +27,9 @@
     background: place(top + left, rect(width: 100%, height: 100%, fill: paper-texture)),
   )
   set text(font: ("LXGW WenKai", "Noto Color Emoji"), size: 10.5pt, fill: rgb("3d3027"))
-  set par(leading: 0.75em, first-line-indent: 0em, spacing: 0.85em)
+  set par(leading: 1em, first-line-indent: 0em, spacing: 1.4em)
+  set block(spacing: 1.4em)
+  show math.equation.where(block: true): set block(above: 1.2em, below: 1.2em)
 
   // ── 标题样式 ──
   show heading.where(level: 1): it => {
@@ -107,8 +109,8 @@
   }
 
   // ── 列表 ──
-  set list(indent: 0.5em, body-indent: 0.4em, spacing: 0.5em, marker: text(fill: rgb("e76f51"))[•])
-  set enum(indent: 0.5em, body-indent: 0.4em, spacing: 0.5em)
+  set list(indent: 0.5em, body-indent: 0.4em, spacing: 1.4em, marker: text(fill: rgb("e76f51"))[•])
+  set enum(indent: 0.5em, body-indent: 0.4em, spacing: 1.4em)
 
   // ━━━━ 封面卡片 ━━━━
   block(

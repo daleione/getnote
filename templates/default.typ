@@ -17,7 +17,9 @@
     }
   })
   set text(font: ("LXGW WenKai", "Noto Color Emoji"), size: 10pt, fill: rgb("2c2c2c"))
-  set par(leading: 0.75em, first-line-indent: 0em, spacing: 0.9em)
+  set par(leading: 1em, first-line-indent: 0em, spacing: 1.4em)
+  set block(spacing: 1.4em)
+  show math.equation.where(block: true): set block(above: 1.2em, below: 1.2em)
 
   // ── 标题样式 ──
   show heading.where(level: 1): it => {
@@ -87,8 +89,8 @@
   }
 
   // ── 列表 ──
-  set list(indent: 0.6em, body-indent: 0.4em, spacing: 0.55em)
-  set enum(indent: 0.6em, body-indent: 0.4em, spacing: 0.55em)
+  set list(indent: 0.6em, body-indent: 0.4em, spacing: 1.4em)
+  set enum(indent: 0.6em, body-indent: 0.4em, spacing: 1.4em)
 
   // ── 封面 ──
   align(center)[

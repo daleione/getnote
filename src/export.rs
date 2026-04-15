@@ -11,7 +11,6 @@ use std::path::Path;
 use typst::LibraryExt;
 
 use anyhow::Result;
-use directories::ProjectDirs;
 use typst::diag::{eco_format, FileError, FileResult, PackageError, PackageResult};
 use typst::foundations::{Bytes, Datetime};
 use typst::layout::PagedDocument;
@@ -29,10 +28,17 @@ const FONT_LXGW_REGULAR: &[u8] = include_bytes!("../fonts/LXGWWenKai-Regular.ttf
 const FONT_LXGW_BOLD: &[u8] = include_bytes!("../fonts/LXGWWenKai-Bold.ttf");
 const FONT_DEJAVU_MONO: &[u8] = include_bytes!("../fonts/DejaVuSansMono.ttf");
 const FONT_NOTO_EMOJI: &[u8] = include_bytes!("../fonts/NotoColorEmoji-Regular.ttf");
+const FONT_NEWCM_MATH: &[u8] = include_bytes!("../fonts/NewCMMath-Book.otf");
 
 /// 加载内嵌字体
 fn load_fonts() -> Vec<Font> {
-    let font_data: &[&[u8]] = &[FONT_LXGW_REGULAR, FONT_LXGW_BOLD, FONT_DEJAVU_MONO, FONT_NOTO_EMOJI];
+    let font_data: &[&[u8]] = &[
+        FONT_LXGW_REGULAR,
+        FONT_LXGW_BOLD,
+        FONT_DEJAVU_MONO,
+        FONT_NOTO_EMOJI,
+        FONT_NEWCM_MATH,
+    ];
     font_data
         .iter()
         .flat_map(|data| {
@@ -102,8 +108,12 @@ impl TypstWrapperWorld {
         let package_subdir = format!("{}/{}/{}", package.namespace, package.name, package.version);
         let path = self.cache_directory.join(package_subdir);
 
-        if path.exists() {
+        // 使用 typst.toml 作为完整性标记，避免因上次下载中断留下的空目录而跳过重试
+        if path.join("typst.toml").exists() {
             return Ok(path);
+        }
+        if path.exists() {
+            let _ = std::fs::remove_dir_all(&path);
         }
 
         eprintln!("downloading {package}");
@@ -220,231 +230,6 @@ fn retry<T, E>(mut f: impl FnMut() -> Result<T, E>) -> Result<T, E> {
     }
 }
 
-/// 将 Markdown 内容转换为 Typst 标记
-fn markdown_to_typst(markdown: &str) -> String {
-    let mut result = String::new();
-    let mut in_code_block = false;
-    let mut code_lang = String::new();
-    let mut code_content = String::new();
-
-    for line in markdown.lines() {
-        // 处理代码块
-        if line.starts_with("```") {
-            if in_code_block {
-                // 结束代码块
-                result.push_str(&format!(
-                    "#raw(block: true, lang: \"{}\", \"{}\")\n",
-                    code_lang,
-                    code_content.replace('\\', "\\\\").replace('"', "\\\"")
-                ));
-                code_content.clear();
-                code_lang.clear();
-                in_code_block = false;
-            } else {
-                // 开始代码块
-                in_code_block = true;
-                code_lang = line.trim_start_matches('`').trim().to_string();
-            }
-            continue;
-        }
-
-        if in_code_block {
-            if !code_content.is_empty() {
-                code_content.push('\n');
-            }
-            code_content.push_str(line);
-            continue;
-        }
-
-        // 空行
-        if line.trim().is_empty() {
-            result.push('\n');
-            continue;
-        }
-
-        // 标题
-        if let Some(stripped) = line.strip_prefix("##### ") {
-            result.push_str(&format!("===== {}\n", escape_typst(stripped)));
-            continue;
-        }
-        if let Some(stripped) = line.strip_prefix("#### ") {
-            result.push_str(&format!("==== {}\n", escape_typst(stripped)));
-            continue;
-        }
-        if let Some(stripped) = line.strip_prefix("### ") {
-            result.push_str(&format!("=== {}\n", escape_typst(stripped)));
-            continue;
-        }
-        if let Some(stripped) = line.strip_prefix("## ") {
-            result.push_str(&format!("== {}\n", escape_typst(stripped)));
-            continue;
-        }
-        if let Some(stripped) = line.strip_prefix("# ") {
-            result.push_str(&format!("= {}\n", escape_typst(stripped)));
-            continue;
-        }
-
-        // 水平线
-        if line.trim() == "---" || line.trim() == "***" || line.trim() == "___" {
-            result.push_str("#line(length: 100%)\n");
-            continue;
-        }
-
-        // 无序列表
-        if let Some(stripped) = line.strip_prefix("- ") {
-            result.push_str(&format!("- {}\n", convert_inline(stripped)));
-            continue;
-        }
-        if let Some(stripped) = line.strip_prefix("* ") {
-            result.push_str(&format!("- {}\n", convert_inline(stripped)));
-            continue;
-        }
-
-        // 有序列表（匹配 "1. ", "2. " 等）
-        if let Some(pos) = line.find(". ") {
-            let prefix = &line[..pos];
-            if prefix.chars().all(|c| c.is_ascii_digit()) {
-                let content = &line[pos + 2..];
-                result.push_str(&format!("+ {}\n", convert_inline(content)));
-                continue;
-            }
-        }
-
-        // 引用
-        if let Some(stripped) = line.strip_prefix("> ") {
-            result.push_str(&format!("#quote[{}]\n", convert_inline(stripped)));
-            continue;
-        }
-
-        // 普通段落
-        result.push_str(&convert_inline(line));
-        result.push('\n');
-    }
-
-    // 如果代码块未关闭
-    if in_code_block {
-        result.push_str(&format!(
-            "#raw(block: true, lang: \"{}\", \"{}\")\n",
-            code_lang,
-            code_content.replace('\\', "\\\\").replace('"', "\\\"")
-        ));
-    }
-
-    result
-}
-
-/// 转换行内 Markdown 格式为 Typst 格式
-fn convert_inline(text: &str) -> String {
-    let mut result = String::new();
-    let chars: Vec<char> = text.chars().collect();
-    let len = chars.len();
-    let mut i = 0;
-
-    while i < len {
-        // 行内代码
-        if chars[i] == '`' {
-            if let Some(end) = find_char(&chars, '`', i + 1) {
-                let code: String = chars[i + 1..end].iter().collect();
-                result.push_str(&format!("`{}`", code));
-                i = end + 1;
-                continue;
-            }
-        }
-
-        // 粗体 **text**
-        if i + 1 < len && chars[i] == '*' && chars[i + 1] == '*' {
-            if let Some(end) = find_double_char(&chars, '*', i + 2) {
-                let inner: String = chars[i + 2..end].iter().collect();
-                result.push_str(&format!("*{}*", inner));
-                i = end + 2;
-                continue;
-            }
-        }
-
-        // 斜体 *text*
-        if chars[i] == '*' {
-            if let Some(end) = find_char(&chars, '*', i + 1) {
-                let inner: String = chars[i + 1..end].iter().collect();
-                result.push_str(&format!("_{}_", inner));
-                i = end + 1;
-                continue;
-            }
-        }
-
-        // 链接 [text](url)
-        if chars[i] == '[' {
-            if let Some(bracket_end) = find_char(&chars, ']', i + 1) {
-                if bracket_end + 1 < len && chars[bracket_end + 1] == '(' {
-                    if let Some(paren_end) = find_char(&chars, ')', bracket_end + 2) {
-                        let link_text: String = chars[i + 1..bracket_end].iter().collect();
-                        let url: String =
-                            chars[bracket_end + 2..paren_end].iter().collect();
-                        result.push_str(&format!(
-                            "#link(\"{}\")[{}]",
-                            url, link_text
-                        ));
-                        i = paren_end + 1;
-                        continue;
-                    }
-                }
-            }
-        }
-
-        // 图片 ![alt](url) — typst 中用 #image，但远程图片不支持，输出为链接
-        if chars[i] == '!' && i + 1 < len && chars[i + 1] == '[' {
-            if let Some(bracket_end) = find_char(&chars, ']', i + 2) {
-                if bracket_end + 1 < len && chars[bracket_end + 1] == '(' {
-                    if let Some(paren_end) = find_char(&chars, ')', bracket_end + 2) {
-                        let alt: String = chars[i + 2..bracket_end].iter().collect();
-                        let url: String =
-                            chars[bracket_end + 2..paren_end].iter().collect();
-                        result.push_str(&format!(
-                            "#link(\"{}\")[🖼 {}]",
-                            url,
-                            if alt.is_empty() { "图片" } else { &alt }
-                        ));
-                        i = paren_end + 1;
-                        continue;
-                    }
-                }
-            }
-        }
-
-        // 需要转义的 Typst 特殊字符
-        match chars[i] {
-            '#' => result.push_str("\\#"),
-            '@' => result.push_str("\\@"),
-            _ => result.push(chars[i]),
-        }
-        i += 1;
-    }
-
-    result
-}
-
-/// 转义 Typst 特殊字符（用于标题等不需要行内解析的场景）
-fn escape_typst(text: &str) -> String {
-    convert_inline(text)
-}
-
-fn find_char(chars: &[char], target: char, start: usize) -> Option<usize> {
-    for i in start..chars.len() {
-        if chars[i] == target {
-            return Some(i);
-        }
-    }
-    None
-}
-
-fn find_double_char(chars: &[char], target: char, start: usize) -> Option<usize> {
-    for i in start..chars.len().saturating_sub(1) {
-        if chars[i] == target && chars[i + 1] == target {
-            return Some(i);
-        }
-    }
-    None
-}
-
 /// 内置默认模板
 const DEFAULT_TEMPLATE: &str = include_str!("../templates/default.typ");
 /// 内置极简模板
@@ -452,86 +237,35 @@ const MINIMAL_TEMPLATE: &str = include_str!("../templates/minimal.typ");
 /// 内置手机模板
 const MOBILE_TEMPLATE: &str = include_str!("../templates/mobile.typ");
 
-/// 获取模板目录路径（公开供外部显示）
-pub fn templates_dir_path() -> Result<PathBuf> {
-    templates_dir()
-}
-
-/// 获取模板目录路径
-fn templates_dir() -> Result<PathBuf> {
-    let dirs = ProjectDirs::from("com", "getnote", "getnote")
-        .ok_or_else(|| anyhow::anyhow!("无法获取配置目录"))?;
-    Ok(dirs.config_dir().join("templates"))
-}
-
-/// 初始化模板目录，写入内置模板（不覆盖已存在的）
-pub fn init_templates() -> Result<()> {
-    let dir = templates_dir()?;
-    std::fs::create_dir_all(&dir)?;
-
-    let builtins: &[(&str, &str)] = &[
-        ("default.typ", DEFAULT_TEMPLATE),
-        ("minimal.typ", MINIMAL_TEMPLATE),
-        ("mobile.typ", MOBILE_TEMPLATE),
-    ];
-    for (name, content) in builtins {
-        let path = dir.join(name);
-        if !path.exists() {
-            std::fs::write(&path, content)?;
-        }
-    }
-    Ok(())
-}
-
-/// 列出可用模板
+/// 列出内置模板名
 pub fn list_templates() -> Result<Vec<String>> {
-    let dir = templates_dir()?;
-    init_templates()?;
-
-    let mut names = Vec::new();
-    if dir.exists() {
-        for entry in std::fs::read_dir(&dir)? {
-            let entry = entry?;
-            let path = entry.path();
-            if path.extension().is_some_and(|ext| ext == "typ") {
-                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                    names.push(stem.to_string());
-                }
-            }
-        }
-    }
-    names.sort();
-    Ok(names)
+    Ok(vec![
+        "default".to_string(),
+        "minimal".to_string(),
+        "mobile".to_string(),
+    ])
 }
 
-/// 解析模板路径：先查用户模板目录，再查内置
-fn resolve_template(template: &str) -> Result<(PathBuf, String)> {
-    init_templates()?;
-    let dir = templates_dir()?;
-
-    // 模板名（不带 .typ 后缀）
+/// 解析模板：按名称返回内置模板；若是 .typ 文件路径则从当前目录读取。
+/// 不再使用任何用户配置目录。
+fn resolve_template(template: &str) -> Result<String> {
     let name = template.strip_suffix(".typ").unwrap_or(template);
-    let file_name = format!("{}.typ", name);
-    let path = dir.join(&file_name);
-
-    if path.exists() {
-        let content = std::fs::read_to_string(&path)?;
-        return Ok((dir, content));
+    match name {
+        "default" => return Ok(DEFAULT_TEMPLATE.to_string()),
+        "minimal" => return Ok(MINIMAL_TEMPLATE.to_string()),
+        "mobile" => return Ok(MOBILE_TEMPLATE.to_string()),
+        _ => {}
     }
 
-    // 如果是绝对路径
-    let abs_path = Path::new(template);
-    if abs_path.exists() {
-        let content = std::fs::read_to_string(abs_path)?;
-        let parent = abs_path.parent().unwrap_or(Path::new(".")).to_path_buf();
-        return Ok((parent, content));
+    let path = Path::new(template);
+    if path.exists() {
+        return Ok(std::fs::read_to_string(path)?);
     }
 
     Err(anyhow::anyhow!(
-        "模板 '{}' 不存在。可用模板: {:?}\n模板目录: {}",
+        "模板 '{}' 不存在。内置模板: {:?}，或传入 .typ 文件路径",
         template,
-        list_templates().unwrap_or_default(),
-        dir.display()
+        list_templates().unwrap_or_default()
     ))
 }
 
@@ -552,7 +286,44 @@ impl Default for ExportContext {
     }
 }
 
-/// 根据笔记生成 Typst 文档源码（使用模板）
+/// 把 LaTeX 风格的数学定界符 `\(...\)` / `\[...\]` 转成 cmarker 识别的
+/// `$...$` / `$$...$$`。AI 生成的笔记常用这种写法。
+fn normalize_math_delimiters(input: &str) -> String {
+    // 匹配的字节都是 ASCII（`\`, `(`, `)`, `[`, `]`），UTF-8 续字节最高位为 1，
+    // 不会与之冲突，所以按字节扫描是安全的；非匹配字节原样拷贝以保留多字节字符。
+    let bytes = input.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            match bytes[i + 1] {
+                b'(' | b')' => { out.push(b'$'); i += 2; continue; }
+                b'[' | b']' => { out.extend_from_slice(b"$$"); i += 2; continue; }
+                _ => {}
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+}
+
+/// 组装笔记的完整 Markdown 内容（含网页笔记的摘要尾部）
+fn build_note_markdown(note: &Note) -> String {
+    let mut md = note.content.clone().unwrap_or_default();
+
+    if let Some(wp) = &note.web_page {
+        if let Some(url) = &wp.url {
+            md.push_str(&format!("\n\n---\n\n来源: [{}]({})\n", url, url));
+        }
+        if let Some(excerpt) = &wp.excerpt {
+            md.push_str(&format!("\n\n## AI 摘要\n\n{}\n", excerpt));
+        }
+    }
+    normalize_math_delimiters(&md)
+}
+
+/// 生成调用模板的 Typst 文档源码
 fn note_to_typst(note: &Note, template_content: &str, ctx: &ExportContext) -> String {
     let title = note.title.as_deref().unwrap_or("未命名笔记");
     let date_str = note.created_at.as_deref().unwrap_or("");
@@ -569,7 +340,6 @@ fn note_to_typst(note: &Note, template_content: &str, ctx: &ExportContext) -> St
         format!("({},)", items.join(", "))
     };
 
-    // 图片路径数组（注意尾部逗号，确保单元素也是数组）
     let images_array = if ctx.image_paths.is_empty() {
         "()".to_string()
     } else {
@@ -581,49 +351,52 @@ fn note_to_typst(note: &Note, template_content: &str, ctx: &ExportContext) -> St
         format!("({},)", items.join(", "))
     };
 
-    let mut body = match &note.content {
-        Some(content) => markdown_to_typst(content),
-        None => String::new(),
-    };
-
-    // 链接笔记：追加网页摘要
-    if let Some(wp) = &note.web_page {
-        if let Some(url) = &wp.url {
-            body.push_str(&format!(
-                "\n#v(1em)\n#line(length: 100%, stroke: 0.5pt + rgb(\"cccccc\"))\n#v(0.5em)\n#text(size: 9pt, fill: rgb(\"888888\"))[来源: #link(\"{}\")[#underline[{}]]]\n",
-                url, url
-            ));
-        }
-        if let Some(excerpt) = &wp.excerpt {
-            body.push_str(&format!("\n== AI 摘要\n{}\n", markdown_to_typst(excerpt)));
-        }
-    }
-
-    // 模板内容 + 调用模板函数
     format!(
-        "{template}\n\n#show: note.with(\n  title: \"{title}\",\n  date: \"{date}\",\n  tags: {tags},\n  note-type: \"{note_type}\",\n  images: {images},\n)\n\n{body}",
+        r#"#import "@preview/cmarker:0.1.8"
+#import "@preview/mitex:0.2.6": mitex
+
+{template}
+
+#show: note.with(
+  title: "{title}",
+  date: "{date}",
+  tags: {tags},
+  note-type: "{note_type}",
+  images: {images},
+)
+
+#cmarker.render(
+  read("note.md"),
+  math: mitex,
+  scope: (image: (source, alt: none, format: auto) => image(source, alt: alt, format: format)),
+)
+"#,
         template = template_content,
         title = title.replace('"', "\\\""),
         date = date_str,
         tags = tags_array,
         note_type = note_type,
         images = images_array,
-        body = body,
     )
 }
 
 /// 编译笔记为 Typst 文档
 fn compile_note(note: &Note, template: &str, ctx: &ExportContext) -> Result<PagedDocument> {
-    let (template_dir, template_content) = resolve_template(template)?;
+    let template_content = resolve_template(template)?;
     let typst_source = note_to_typst(note, &template_content, ctx);
 
-    // 资源目录优先（有图片时），否则用模板目录
-    let root = ctx
-        .resource_dir
-        .as_ref()
-        .unwrap_or(&template_dir)
-        .to_string_lossy()
-        .to_string();
+    // 把 markdown 写到资源目录，让 Typst `read("note.md")` 读取。
+    // 没有图片资源时，临时建一个目录承载这个文件。
+    let (root_path, _tmp_dir) = match ctx.resource_dir.as_ref() {
+        Some(dir) => (dir.clone(), None),
+        None => {
+            let tmp = tempfile::tempdir()?;
+            (tmp.path().to_path_buf(), Some(tmp))
+        }
+    };
+    std::fs::write(root_path.join("note.md"), build_note_markdown(note))?;
+
+    let root = root_path.to_string_lossy().to_string();
 
     let world = TypstWrapperWorld::new(root, typst_source);
 
@@ -686,58 +459,3 @@ pub fn export_note_to_png(
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_markdown_headings() {
-        let md = "# Title\n## Sub\n### Sub2";
-        let typst = markdown_to_typst(md);
-        assert!(typst.contains("= Title"));
-        assert!(typst.contains("== Sub"));
-        assert!(typst.contains("=== Sub2"));
-    }
-
-    #[test]
-    fn test_markdown_bold_italic() {
-        assert_eq!(convert_inline("**bold**"), "*bold*");
-        assert_eq!(convert_inline("*italic*"), "_italic_");
-    }
-
-    #[test]
-    fn test_markdown_code_block() {
-        let md = "```rust\nfn main() {}\n```";
-        let typst = markdown_to_typst(md);
-        assert!(typst.contains("raw(block: true"));
-        assert!(typst.contains("fn main()"));
-    }
-
-    #[test]
-    fn test_markdown_link() {
-        let result = convert_inline("[text](https://example.com)");
-        assert!(result.contains("#link(\"https://example.com\")[text]"));
-    }
-
-    #[test]
-    fn test_markdown_list() {
-        let md = "- item1\n- item2";
-        let typst = markdown_to_typst(md);
-        assert!(typst.contains("- item1"));
-        assert!(typst.contains("- item2"));
-    }
-
-    #[test]
-    fn test_markdown_ordered_list() {
-        let md = "1. first\n2. second";
-        let typst = markdown_to_typst(md);
-        assert!(typst.contains("+ first"));
-        assert!(typst.contains("+ second"));
-    }
-
-    #[test]
-    fn test_escape_special_chars() {
-        assert_eq!(convert_inline("#hashtag"), "\\#hashtag");
-        assert_eq!(convert_inline("email@test"), "email\\@test");
-    }
-}
